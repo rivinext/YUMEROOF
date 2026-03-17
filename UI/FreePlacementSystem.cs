@@ -53,6 +53,8 @@ public class FreePlacementSystem : MonoBehaviour
     [Header("UI Visibility During Placement")]
     [Tooltip("新規設置/再設置中に一時的に非表示にするUIボタン(または任意UIオブジェクト)")]
     [SerializeField] private List<GameObject> temporaryHiddenUiObjects = new List<GameObject>();
+    [Tooltip("シーン遷移後に Hidden UI objects を再解決するための階層パス")]
+    [SerializeField] private List<string> temporaryHiddenUiObjectPaths = new List<string>();
 
     [Header("Audio Settings")]
     [SerializeField] private AudioClip placementSound;
@@ -95,6 +97,8 @@ public class FreePlacementSystem : MonoBehaviour
     void Awake()
     {
         InitializeLayerMasks();
+        RefreshHiddenUiObjectPathsFromReferences();
+        ResolveHiddenUiObjectsFromPaths();
 
         EnsurePlayerControl(true, "during Awake");
 
@@ -109,6 +113,7 @@ public class FreePlacementSystem : MonoBehaviour
     void OnValidate()
     {
         InitializeLayerMasks();
+        RefreshHiddenUiObjectPathsFromReferences();
     }
 #endif
 
@@ -121,6 +126,7 @@ public class FreePlacementSystem : MonoBehaviour
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         EnsurePlayerControl(true, $"after scene load: {scene.name}");
+        ResolveHiddenUiObjectsFromPaths();
     }
 
     private bool EnsurePlayerControl(bool logWarning = false, string context = null)
@@ -1431,6 +1437,125 @@ public class FreePlacementSystem : MonoBehaviour
         }
 
         hiddenUiOriginalStates.Clear();
+    }
+
+    private void RefreshHiddenUiObjectPathsFromReferences()
+    {
+        if (temporaryHiddenUiObjectPaths == null)
+        {
+            temporaryHiddenUiObjectPaths = new List<string>();
+        }
+
+        foreach (GameObject uiObject in temporaryHiddenUiObjects)
+        {
+            if (uiObject == null)
+            {
+                continue;
+            }
+
+            string hierarchyPath = BuildHierarchyPath(uiObject.transform);
+            if (string.IsNullOrEmpty(hierarchyPath) || temporaryHiddenUiObjectPaths.Contains(hierarchyPath))
+            {
+                continue;
+            }
+
+            temporaryHiddenUiObjectPaths.Add(hierarchyPath);
+        }
+    }
+
+    private void ResolveHiddenUiObjectsFromPaths()
+    {
+        if (temporaryHiddenUiObjectPaths == null || temporaryHiddenUiObjectPaths.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = temporaryHiddenUiObjects.Count - 1; i >= 0; i--)
+        {
+            if (temporaryHiddenUiObjects[i] == null)
+            {
+                temporaryHiddenUiObjects.RemoveAt(i);
+            }
+        }
+
+        Scene activeScene = SceneManager.GetActiveScene();
+        if (!activeScene.IsValid())
+        {
+            return;
+        }
+
+        GameObject[] roots = activeScene.GetRootGameObjects();
+        foreach (string hierarchyPath in temporaryHiddenUiObjectPaths)
+        {
+            if (string.IsNullOrEmpty(hierarchyPath))
+            {
+                continue;
+            }
+
+            GameObject resolvedObject = FindGameObjectByHierarchyPath(roots, hierarchyPath);
+            if (resolvedObject != null && !temporaryHiddenUiObjects.Contains(resolvedObject))
+            {
+                temporaryHiddenUiObjects.Add(resolvedObject);
+            }
+        }
+    }
+
+    private static GameObject FindGameObjectByHierarchyPath(GameObject[] roots, string hierarchyPath)
+    {
+        if (roots == null || roots.Length == 0 || string.IsNullOrEmpty(hierarchyPath))
+        {
+            return null;
+        }
+
+        string[] elements = hierarchyPath.Split('/');
+        if (elements.Length == 0)
+        {
+            return null;
+        }
+
+        Transform current = null;
+        foreach (GameObject root in roots)
+        {
+            if (root != null && root.name == elements[0])
+            {
+                current = root.transform;
+                break;
+            }
+        }
+
+        if (current == null)
+        {
+            return null;
+        }
+
+        for (int i = 1; i < elements.Length; i++)
+        {
+            current = current.Find(elements[i]);
+            if (current == null)
+            {
+                return null;
+            }
+        }
+
+        return current.gameObject;
+    }
+
+    private static string BuildHierarchyPath(Transform target)
+    {
+        if (target == null)
+        {
+            return string.Empty;
+        }
+
+        string path = target.name;
+        Transform current = target.parent;
+        while (current != null)
+        {
+            path = current.name + "/" + path;
+            current = current.parent;
+        }
+
+        return path;
     }
 
     private void SetUiSoundMuted(bool muted)
